@@ -101,10 +101,7 @@ import ApprovalsCore
         var next = queue
         let hasNew = body(&next)
         if next != queue { queue = next }
-        if hasNew {
-            show()
-            NSSound(named: "Glass")?.play()
-        }
+        if hasNew { show() }
         if queue.current != before {
             answerError = nil
             explanation = nil

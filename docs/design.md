@@ -15,7 +15,7 @@ thread never sits blocked unnoticed. Inspired by Vibe Notch, not tied to the not
   ticked. That is the agent's own bookkeeping, so it can lag behind the work.
 - Allow means once. "Always allow" stays in T3.
 - Agent questions show "Open in T3" only.
-- Starts at login. One sound when something new arrives.
+- Starts at login. No sound, since T3 Code has its own.
 - Says so when it cannot reach T3, rather than failing silently.
 
 ## How it works

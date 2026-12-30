@@ -41,8 +41,8 @@ starts at login. To update, run `git pull` and then `./install.sh` again. To rem
 - Questions from an agent, and requests the card can't safely answer, only show
   "Open in T3".
 - Drag the card to move it. The hand icon in the menu bar shows how many requests are
-  waiting, and can hide the card until something new arrives. Each new request plays a
-  sound.
+  waiting, and can hide the card until something new arrives. It makes no sound,
+  since T3 Code has its own.
 - If you quit the app, it stays closed until you open it from `~/Applications` or next log in.
 
 ## What it reads and sends
