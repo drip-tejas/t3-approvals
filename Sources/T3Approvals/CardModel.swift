@@ -9,6 +9,8 @@ import ApprovalsCore
     private(set) var readError: String?
     /// What the current request does, in words. Nil until worked out.
     private(set) var explanation: Explanation?
+    /// How far the thread's plan has got. Nil when it isn't working from one.
+    private(set) var progress: PlanProgress?
     private(set) var hidden = false
 
     var isVisible: Bool { !hidden && (queue.current != nil || readError != nil) }
@@ -18,6 +20,7 @@ import ApprovalsCore
     private var failures = 0
     private var lost = 0
     private var explaining: Task<Void, Never>?
+    private var tracking: Task<Void, Never>?
 
     init() { client = AnswerClient(home: home) }
 
@@ -105,8 +108,11 @@ import ApprovalsCore
         if queue.current != before {
             answerError = nil
             explanation = nil
+            progress = nil
             explaining?.cancel()
             explaining = queue.current.map { request in Task { await explain(request) } }
+            tracking?.cancel()
+            tracking = queue.current?.plan.map { plan in Task { await track(plan) } }
             settle()
         }
     }
@@ -116,6 +122,21 @@ import ApprovalsCore
         Task {
             try? await Task.sleep(for: .seconds(CardQueue.settleTime))
             clickable = queue.acceptsClicks(at: .now)
+        }
+    }
+
+    /// Kept apart from the explanation, so a slow plan file never holds up the buttons.
+    private func track(_ plan: String) async {
+        while !Task.isCancelled {
+            let found = await Task.detached { PlanProgress(file: plan) }.value
+            guard !Task.isCancelled else { return }
+            if found != progress {
+                let moves = (found == nil) != (progress == nil)
+                progress = found
+                // The bar coming or going moves the buttons.
+                if moves { queue.revealed(now: .now); settle() }
+            }
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 

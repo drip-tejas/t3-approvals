@@ -12,6 +12,7 @@ struct CardView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let request = model.queue.current {
                 header(request)
+                if let progress = model.progress { bar(progress) }
                 details(request).id(request.id)
                 if let error = model.answerError { warning(error) }
                 buttons(request)
@@ -54,6 +55,14 @@ struct CardView: View {
                 .font(.caption).buttonStyle(.borderless).disabled(model.sending)
             }
         }
+    }
+
+    private func bar(_ progress: PlanProgress) -> some View {
+        HStack(spacing: 8) {
+            ProgressView(value: Double(progress.done), total: Double(progress.total))
+            Text("Plan: \(progress.done) of \(progress.total) steps").font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+        }
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func details(_ request: ApprovalRequest) -> some View {

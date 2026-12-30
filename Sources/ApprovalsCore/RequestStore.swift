@@ -12,6 +12,8 @@ public struct ApprovalRequest: Identifiable, Equatable, Sendable {
     public let createdAt: Date
     /// When the agent began the work that led to this request. Nil when T3 doesn't say.
     public let runStartedAt: Date?
+    /// The plan file this thread was started to work on, if its first message names one.
+    public let plan: String?
     /// False means the card only offers "Open in T3". True still needs proof that `text`
     /// is the whole of a shell command: see `Explanation.isShell`.
     public let canAnswer: Bool
@@ -36,7 +38,10 @@ public struct RequestStore: Sendable {
                    WHERE c.thread_id = r.thread_id AND c.type = 'command_execution'
                      AND json_extract(c.payload_json, '$.nativeItemRef.nativeId') = json_extract(i.payload_json, '$.nativeItemRef.nativeId')
                      AND json_extract(c.payload_json, '$.input') = json_extract(i.payload_json, '$.prompt')),
-           json_extract(u.payload_json, '$.startedAt')
+           json_extract(u.payload_json, '$.startedAt'),
+           (SELECT json_extract(m.payload_json, '$.text') FROM orchestration_v2_projection_turn_items m
+            WHERE m.thread_id = r.thread_id AND m.type = 'user_message' ORDER BY m.ordinal LIMIT 1),
+           json_extract(t.payload_json, '$.worktreePath'), p.workspace_root
     FROM orchestration_v2_projection_runtime_requests r
     LEFT JOIN orchestration_v2_projection_turn_items i
            ON i.node_id = r.node_id AND i.type IN ('approval_request', 'user_input_request')
@@ -85,6 +90,7 @@ public struct RequestStore: Sendable {
             session: column(8), tool: column(9), isShell: column(10) == "1",
             createdAt: column(5).flatMap { try? dates.parse($0) } ?? .distantPast,
             runStartedAt: column(11).flatMap { try? dates.parse($0) },
+            plan: planFile(in: column(12) ?? "", roots: [column(13), column(14)].compactMap { $0 }),
             canAnswer: kind == "command" && column(6) == "live" && !(prompt ?? "").isEmpty
                 && item["pushHooks"] == nil && offersPlainChoice(item["options"])
         )

@@ -14,14 +14,14 @@ final class FakeT3 {
         sqlite3_open(path, &db)
         run("""
         CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, kind TEXT, status TEXT, created_at TEXT, payload_json TEXT);
-        CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, type TEXT, payload_json TEXT, run_id TEXT);
+        CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, type TEXT, payload_json TEXT, run_id TEXT, ordinal INTEGER);
         CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, payload_json TEXT);
-        CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, deleted_at TEXT);
-        CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT);
+        CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, deleted_at TEXT, payload_json TEXT DEFAULT '{}');
+        CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT);
         CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, payload_json TEXT);
         INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt', '{"nativeThreadRef":{"nativeId":"session-1"}}');
-        INSERT INTO projection_projects VALUES ('p', 'web-shop');
-        INSERT INTO orchestration_v2_projection_threads VALUES ('t', 'p', 'Fix columns', NULL);
+        INSERT INTO projection_projects VALUES ('p', 'web-shop', '/nonexistent');
+        INSERT INTO orchestration_v2_projection_threads VALUES ('t', 'p', 'Fix columns', NULL, '{}');
         """)
     }
 
@@ -34,7 +34,11 @@ final class FakeT3 {
     func add(_ id: String, kind: String = "command", status: String = "pending", at: String = "2026-12-29T19:00:00.000Z",
              capability: String = "live", itemType: String = "approval_request", item: String = #"{"prompt":"ls"}"#) {
         run("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('\(id)','t','n-\(id)','\(kind)','\(status)','\(at)','{\"responseCapability\":{\"type\":\"\(capability)\"}}')")
-        run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('i-\(id)','t','n-\(id)','\(itemType)','\(item)','run')")
+        run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('i-\(id)','t','n-\(id)','\(itemType)','\(item)','run',9)")
+    }
+
+    func say(_ text: String, ordinal: Int) {
+        run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('m\(ordinal)','t','m\(ordinal)','user_message','{\"text\":\"\(text)\"}',NULL,\(ordinal))")
     }
 
     func pending() throws -> [ApprovalRequest] { try RequestStore(path: path).pending() }
@@ -92,7 +96,7 @@ final class FakeT3 {
     func knowsAShellCommandFromAnotherTool(type: String, input: String, isShell: Bool) throws {
         let t3 = FakeT3()
         t3.add("r1", item: #"{"prompt":"ls","nativeItemRef":{"nativeId":"toolu_1"}}"#)
-        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('c','t','other','\(type)','{\"input\":\"\(input)\",\"nativeItemRef\":{\"nativeId\":\"toolu_1\"}}',NULL)")
+        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('c','t','other','\(type)','{\"input\":\"\(input)\",\"nativeItemRef\":{\"nativeId\":\"toolu_1\"}}',NULL,8)")
         #expect(try t3.pending().first?.isShell == isShell)
     }
 
@@ -114,7 +118,7 @@ final class FakeT3 {
     @Test func otherItemsOnTheSameNodeDoNotDuplicateARequest() throws {
         let t3 = FakeT3()
         t3.add("r1")
-        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('m','t','n-r1','user_message','{}',NULL)")
+        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('m','t','n-r1','user_message','{}',NULL,5)")
         #expect(try t3.pending().count == 1)
     }
 
@@ -164,6 +168,84 @@ final class FakeT3 {
     }
 }
 
+// MARK: - Plan progress
+
+@Suite final class PlanTests {
+    let root = FileManager.default.temporaryDirectory.appending(path: "plan-\(UUID().uuidString)").resolvingSymlinksInPath()
+
+    init() throws {
+        for path in ["main/docs/phase-1-plan.md", "main/docs/phase-2-plan.md", "main/docs/notes.md", "main/docs/a-plan/progress.md", "main/docs/plano-spec.md", "main/.claude/b-plan.md", "tree/docs/phase-1-plan.md"] {
+            let file = root.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "- [x] a\n- [ ] b\n".write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    @Test(arguments: [
+        ("/phase-lifecycle docs/phase-1-plan.md", "main/docs/phase-1-plan.md"),
+        ("Build `docs/phase-1-plan.md`, then tick docs/phase-1-plan.md.", "main/docs/phase-1-plan.md"),
+        ("Compare docs/phase-1-plan.md with docs/phase-2-plan.md", nil),
+        ("Read docs/notes.md", nil),
+        ("Read docs/a-plan/progress.md and docs/plano-spec.md", nil),
+        ("Build **docs/phase-1-plan.md**: carefully", "main/docs/phase-1-plan.md"),
+        ("Build ./docs/phase-1-plan.md.", "main/docs/phase-1-plan.md"),
+        ("Build .claude/b-plan.md", "main/.claude/b-plan.md"),
+        ("Do docs/phase-1-plan.md:12 then docs/phase-1-plan.md#task-2", "main/docs/phase-1-plan.md"),
+        ("See [the plan](docs/phase-1-plan.md).", "main/docs/phase-1-plan.md"),
+        ("Build docs/phase-9-plan.md", nil),
+        ("Fix the header", nil),
+    ])
+    func findsTheOnePlanAMessageNames(message: String, expected: String?) {
+        #expect(planFile(in: message, roots: [root.path + "/main"]) == expected.map { root.path + "/" + $0 })
+    }
+
+    @Test func anAbsolutePathWorksAndTheThreadsOwnCheckoutComesFirst() {
+        let main = root.path + "/main", tree = root.path + "/tree"
+        #expect(planFile(in: "Build \(main)/docs/phase-2-plan.md", roots: []) == main + "/docs/phase-2-plan.md")
+        #expect(planFile(in: "Build docs/phase-1-plan.md", roots: [tree, main]) == tree + "/docs/phase-1-plan.md")
+    }
+
+    /// This runs every second while a request waits.
+    @Test func aHugePastedWordIsReadQuickly() {
+        let start = ContinuousClock.now
+        #expect(planFile(in: String(repeating: "plan", count: 50_000), roots: ["/nonexistent"]) == nil)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
+    @Test func onlyReadsOrdinaryFilesOfASaneSize() throws {
+        let pipe = root.appending(path: "pipe-plan.md"), big = root.appending(path: "big-plan.md")
+        mkfifo(pipe.path, 0o600)
+        try ("- [x] a\n" + String(repeating: "x", count: 1_100_000)).write(to: big, atomically: true, encoding: .utf8)
+        #expect(PlanProgress(file: pipe.path) == nil && PlanProgress(file: big.path) == nil)
+    }
+
+    @Test func countsTickedSteps() throws {
+        let file = root.appending(path: "p-plan.md")
+        func read(_ text: String) throws -> PlanProgress? {
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            return PlanProgress(file: file.path)
+        }
+        #expect(try read("# Plan\n- [x] one\n  - [X] two\n* [ ] three\nSee [x] here\n") == PlanProgress(done: 2, total: 3))
+        #expect(try read("- [x] one\n````md\n- [ ] sample\n```\n- [ ] sample\n```\n````\n- [ ] two\n") == PlanProgress(done: 1, total: 2))
+        #expect(try read("- [x] one\n```md\n```tsx\n``` \n- [ ] two\n") == PlanProgress(done: 1, total: 2))
+        #expect(try read("# Plan with no steps\n") == nil)
+        #expect(PlanProgress(file: "/nonexistent-plan.md") == nil && PlanProgress(file: nil) == nil)
+    }
+
+    /// Later messages may mention other plans. The first one says what the thread is for.
+    @Test func aRequestKnowsThePlanItsThreadStartedFrom() throws {
+        let t3 = FakeT3()
+        t3.add("r1")
+        t3.run("UPDATE projection_projects SET workspace_root='\(root.path)/main'")
+        t3.say("now look at docs/phase-2-plan.md", ordinal: 7)
+        t3.say("build docs/phase-1-plan.md", ordinal: 1)
+        #expect(try t3.pending().map(\.plan) == [root.path + "/main/docs/phase-1-plan.md"])
+        t3.run("UPDATE orchestration_v2_projection_threads SET payload_json='{\"worktreePath\":\"\(root.path)/tree\"}'")
+        #expect(try t3.pending().map(\.plan) == [root.path + "/tree/docs/phase-1-plan.md"])
+    }
+}
+
 // MARK: - Display
 
 @Suite struct DisplayTests {
@@ -204,7 +286,7 @@ final class FakeT3 {
 @Suite struct QueueTests {
     private func req(_ id: String, text: String = "ls") -> ApprovalRequest {
         ApprovalRequest(id: id, threadId: "t", threadTitle: "T", projectTitle: "P", kind: "command",
-                        text: text, reason: nil, session: nil, tool: nil, isShell: true, createdAt: t0, runStartedAt: nil, canAnswer: true)
+                        text: text, reason: nil, session: nil, tool: nil, isShell: true, createdAt: t0, runStartedAt: nil, plan: nil, canAnswer: true)
     }
     private let t0 = Date(timeIntervalSince1970: 1000)
 
