@@ -14,7 +14,8 @@ final class FakeT3 {
         sqlite3_open(path, &db)
         run("""
         CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, kind TEXT, status TEXT, created_at TEXT, payload_json TEXT);
-        CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, type TEXT, payload_json TEXT);
+        CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, node_id TEXT, type TEXT, payload_json TEXT, run_id TEXT);
+        CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, payload_json TEXT);
         CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, deleted_at TEXT);
         CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT);
         CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, payload_json TEXT);
@@ -33,7 +34,7 @@ final class FakeT3 {
     func add(_ id: String, kind: String = "command", status: String = "pending", at: String = "2026-12-29T19:00:00.000Z",
              capability: String = "live", itemType: String = "approval_request", item: String = #"{"prompt":"ls"}"#) {
         run("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('\(id)','t','n-\(id)','\(kind)','\(status)','\(at)','{\"responseCapability\":{\"type\":\"\(capability)\"}}')")
-        run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('i-\(id)','t','n-\(id)','\(itemType)','\(item)')")
+        run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('i-\(id)','t','n-\(id)','\(itemType)','\(item)','run')")
     }
 
     func pending() throws -> [ApprovalRequest] { try RequestStore(path: path).pending() }
@@ -59,6 +60,15 @@ final class FakeT3 {
         #expect(try t3.pending() == t3.pending())
     }
 
+    @Test(arguments: [(#"{"startedAt":"2026-12-29T18:36:00.000Z"}"#, "2026-12-29T18:36:00Z"), (#"{"startedAt":null}"#, nil), (nil, nil)] as [(String?, String?)])
+    func knowsWhenTheRunBehindARequestStarted(run: String?, expected: String?) throws {
+        let t3 = FakeT3()
+        t3.add("r1")
+        if let run { t3.run("INSERT INTO orchestration_v2_projection_runs VALUES ('run','\(run)')") }
+        let r = try #require(try t3.pending().first)
+        #expect(r.runStartedAt == expected.flatMap { ISO8601DateFormatter().date(from: $0) })
+    }
+
     @Test func theExplanationFollowsFilesThatAppearWhileItWaits() throws {
         let t3 = FakeT3(), file = NSTemporaryDirectory() + "t3-\(UUID().uuidString)"
         t3.add("r1", item: "{\"prompt\":\"echo hi > \(file)\"}")
@@ -82,7 +92,7 @@ final class FakeT3 {
     func knowsAShellCommandFromAnotherTool(type: String, input: String, isShell: Bool) throws {
         let t3 = FakeT3()
         t3.add("r1", item: #"{"prompt":"ls","nativeItemRef":{"nativeId":"toolu_1"}}"#)
-        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('c','t','other','\(type)','{\"input\":\"\(input)\",\"nativeItemRef\":{\"nativeId\":\"toolu_1\"}}')")
+        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('c','t','other','\(type)','{\"input\":\"\(input)\",\"nativeItemRef\":{\"nativeId\":\"toolu_1\"}}',NULL)")
         #expect(try t3.pending().first?.isShell == isShell)
     }
 
@@ -104,7 +114,7 @@ final class FakeT3 {
     @Test func otherItemsOnTheSameNodeDoNotDuplicateARequest() throws {
         let t3 = FakeT3()
         t3.add("r1")
-        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('m','t','n-r1','user_message','{}')")
+        t3.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('m','t','n-r1','user_message','{}',NULL)")
         #expect(try t3.pending().count == 1)
     }
 
@@ -168,6 +178,21 @@ final class FakeT3 {
     @Test(arguments: ["👨\u{200D}👩\u{200D}👧", "❤\u{FE0F}", "👍🏽"])
     func ordinaryEmojiStayReadable(text: String) { #expect(visible(text) == text) }
 
+    /// A clock a little behind T3's must not show a negative time.
+    @Test(arguments: [(-5, "under 1 min"), (59, "under 1 min"), (60, "1 min"), (1499, "24 min"), (3600, "1 hr"), (7500, "2 hr 5 min"), (93_600, "26 hr")])
+    func timesAreShort(seconds: Int, text: String) {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(elapsed(since: now.addingTimeInterval(-Double(seconds)), now: now) == text)
+    }
+
+    @Test func onlyKnownTimesAreShown() {
+        let now = Date(timeIntervalSince1970: 1_000_000), run = now.addingTimeInterval(-1440), asked = now.addingTimeInterval(-120)
+        #expect(times(run: run, asked: asked, now: now) == "running 24 min · waiting 2 min")
+        #expect(times(run: nil, asked: asked, now: now) == "waiting 2 min")
+        #expect(times(run: run, asked: .distantPast, now: now) == "running 24 min")
+        #expect(times(run: nil, asked: .distantPast, now: now) == "")
+    }
+
     @Test func threadLinkEscapesTheThreadId() {
         #expect(threadLink(environment: "env", thread: "thread:x%3Ay/z")?.absoluteString
             == "t3code://threads/env/thread%3Ax%253Ay%2Fz")
@@ -179,7 +204,7 @@ final class FakeT3 {
 @Suite struct QueueTests {
     private func req(_ id: String, text: String = "ls") -> ApprovalRequest {
         ApprovalRequest(id: id, threadId: "t", threadTitle: "T", projectTitle: "P", kind: "command",
-                        text: text, reason: nil, session: nil, tool: nil, isShell: true, createdAt: t0, canAnswer: true)
+                        text: text, reason: nil, session: nil, tool: nil, isShell: true, createdAt: t0, runStartedAt: nil, canAnswer: true)
     }
     private let t0 = Date(timeIntervalSince1970: 1000)
 

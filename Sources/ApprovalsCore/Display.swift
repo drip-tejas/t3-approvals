@@ -19,6 +19,21 @@ public func visible(_ text: String) -> String {
     return String(out)
 }
 
+/// "24 min" or "2 hr 5 min".
+public func elapsed(since start: Date, now: Date) -> String {
+    let minutes = Int(now.timeIntervalSince(start)) / 60
+    if minutes < 1 { return "under 1 min" }
+    if minutes < 60 { return "\(minutes) min" }
+    return "\(minutes / 60) hr" + (minutes % 60 == 0 ? "" : " \(minutes % 60) min")
+}
+
+/// "running 24 min · waiting 2 min", leaving out what isn't known.
+public func times(run: Date?, asked: Date, now: Date) -> String {
+    let running = run.map { "running \(elapsed(since: $0, now: now))" }
+    let waiting = asked == .distantPast ? nil : "waiting \(elapsed(since: asked, now: now))"
+    return [running, waiting].compactMap { $0 }.joined(separator: " · ")
+}
+
 /// T3's own link form: t3code://threads/<environment>/<thread>.
 public func threadLink(environment: String, thread: String) -> URL? {
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.~"))

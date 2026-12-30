@@ -10,6 +10,7 @@ thread never sits blocked unnoticed. Inspired by Vibe Notch, not tied to the not
 - Leads with what the command does in plain words (delete, replace, write, edit, move,
   push, run and so on), with real paths and whether each file already exists. Then the
   agent's own note, then why approval was needed. The full command is one click away.
+- Shows how long the agent's current run has been going and how long this request has waited.
 - Allow means once. "Always allow" stays in T3.
 - Agent questions show "Open in T3" only.
 - Starts at login. One sound when something new arrives.

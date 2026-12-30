@@ -34,13 +34,12 @@ struct CardView: View {
             Circle().fill(.orange).frame(width: 8, height: 8).padding(.top, 5).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(visible(request.threadTitle)).font(.headline).lineLimit(2)
-                HStack(spacing: 4) {
-                    if !request.projectTitle.isEmpty { Text(visible(request.projectTitle)).lineLimit(1) }
-                    if !request.projectTitle.isEmpty, request.createdAt != .distantPast { Text("·") }
-                    if request.createdAt != .distantPast {
-                        TimelineView(.periodic(from: .now, by: 30)) { _ in
-                            Text(request.createdAt, format: .relative(presentation: .numeric)).lineLimit(1)
-                        }
+                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                    let times = times(run: request.runStartedAt, asked: request.createdAt, now: .now)
+                    HStack(spacing: 4) {
+                        if !request.projectTitle.isEmpty { Text(visible(request.projectTitle)).lineLimit(1) }
+                        if !request.projectTitle.isEmpty, !times.isEmpty { Text("·") }
+                        Text(times).lineLimit(1).layoutPriority(1)
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)

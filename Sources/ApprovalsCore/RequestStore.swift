@@ -10,6 +10,8 @@ public struct ApprovalRequest: Identifiable, Equatable, Sendable {
     public let isShell: Bool
     /// `distantPast` when T3 gave no readable time.
     public let createdAt: Date
+    /// When the agent began the work that led to this request. Nil when T3 doesn't say.
+    public let runStartedAt: Date?
     /// False means the card only offers "Open in T3". True still needs proof that `text`
     /// is the whole of a shell command: see `Explanation.isShell`.
     public let canAnswer: Bool
@@ -33,12 +35,14 @@ public struct RequestStore: Sendable {
            EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items c
                    WHERE c.thread_id = r.thread_id AND c.type = 'command_execution'
                      AND json_extract(c.payload_json, '$.nativeItemRef.nativeId') = json_extract(i.payload_json, '$.nativeItemRef.nativeId')
-                     AND json_extract(c.payload_json, '$.input') = json_extract(i.payload_json, '$.prompt'))
+                     AND json_extract(c.payload_json, '$.input') = json_extract(i.payload_json, '$.prompt')),
+           json_extract(u.payload_json, '$.startedAt')
     FROM orchestration_v2_projection_runtime_requests r
     LEFT JOIN orchestration_v2_projection_turn_items i
            ON i.node_id = r.node_id AND i.type IN ('approval_request', 'user_input_request')
     LEFT JOIN orchestration_v2_projection_provider_threads s
            ON s.provider_thread_id = json_extract(i.payload_json, '$.providerThreadId')
+    LEFT JOIN orchestration_v2_projection_runs u ON u.run_id = i.run_id
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
     LEFT JOIN projection_projects p ON p.project_id = t.project_id
     WHERE r.status = 'pending' AND t.deleted_at IS NULL
@@ -80,6 +84,7 @@ public struct RequestStore: Sendable {
             kind: kind, text: prompt ?? question ?? "", reason: item["reason"] as? String,
             session: column(8), tool: column(9), isShell: column(10) == "1",
             createdAt: column(5).flatMap { try? dates.parse($0) } ?? .distantPast,
+            runStartedAt: column(11).flatMap { try? dates.parse($0) },
             canAnswer: kind == "command" && column(6) == "live" && !(prompt ?? "").isEmpty
                 && item["pushHooks"] == nil && offersPlainChoice(item["options"])
         )
