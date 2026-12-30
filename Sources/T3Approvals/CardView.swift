@@ -129,9 +129,10 @@ struct CardView: View {
             if model.offersAnswer(request) {
                 Group {
                     Button("Deny") { model.answer(.decline, request) }
-                    Button("Allow") { model.answer(.accept, request) }.buttonStyle(.borderedProminent)
+                        .buttonStyle(AnswerStyle(width: 64, fill: .primary.opacity(0.2), text: .primary))
+                    Button("Allow") { model.answer(.accept, request) }
+                        .buttonStyle(AnswerStyle(width: 110, fill: .blue, text: .white)).fontWeight(.semibold)
                 }
-                .controlSize(.large)
                 .disabled(!model.clickable || model.sending)
             }
         }
@@ -149,6 +150,23 @@ struct CardView: View {
         case "user_input": "Has a question for you"
         default: "Needs your approval"
         }
+    }
+}
+
+/// The system's prominent button turns grey here, because the panel never becomes active.
+private struct AnswerStyle: ButtonStyle {
+    let width: CGFloat
+    let fill: Color
+    let text: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(text)
+            .frame(width: width, height: 36)
+            .background(fill, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.7 : 1)
     }
 }
 
